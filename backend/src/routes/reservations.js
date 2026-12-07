@@ -11,6 +11,7 @@ const { sendWhatsAppReceipt } = require('../utils/whatsapp');
 (async () => {
   try {
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS vehicle_model VARCHAR(100)`);
+    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS ride_started_at TIMESTAMPTZ`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS coupon_code VARCHAR(100)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS discount NUMERIC(10,2) DEFAULT 0.00`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS pickup_datetime VARCHAR(100)`);
@@ -997,6 +998,18 @@ router.post('/:id/allocate', async (req, res) => {
 
     const updatedReservation = updateResult.rows[0] || reservation;
 
+    // Allocation is the key handover, so the rider's ride clock starts here.
+    try {
+      const startRes = await db.query(
+        `UPDATE reservations SET ride_started_at = COALESCE(ride_started_at, NOW())
+         WHERE id::text = $1 OR reservation_id = $1 RETURNING ride_started_at`,
+        [String(updatedReservation.id ?? id)]
+      );
+      if (startRes.rows[0]) updatedReservation.ride_started_at = startRes.rows[0].ride_started_at;
+    } catch (startErr) {
+      console.warn('Could not record ride start time:', startErr.message);
+    }
+
     const rawPkg = updatedReservation.package_type || 'Day';
     const normalizedPkg = (rawPkg === 'Rider Plan' || rawPkg === 'Standard Plan' || rawPkg.toLowerCase().includes('custom')) ? 'Custom' : rawPkg;
 
@@ -1454,7 +1467,7 @@ router.post('/:id/start', async (req, res) => {
   try {
     let query = `
       UPDATE reservations
-      SET status = 'Ongoing'
+      SET status = 'Ongoing', ride_started_at = COALESCE(ride_started_at, NOW())
     `;
     const params = [id, id];
     if (vehicle_number) {
