@@ -20,6 +20,9 @@ const { sendWhatsAppReceipt } = require('../utils/whatsapp');
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS cash_voucher_number VARCHAR(100)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS cash_collected_by VARCHAR(100)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS booking_source VARCHAR(50) DEFAULT 'Rider App'`);
+    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS pickup_address TEXT`);
+    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS drop_address TEXT`);
+    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS flexi_enabled BOOLEAN DEFAULT false`);
   } catch (e) {
     console.warn('Reservations DB column init notice:', e.message);
   }
@@ -649,6 +652,27 @@ router.post('/', async (req, res) => {
     });
   }
 
+  // Clients may retry the same paid booking (gateway callbacks, network fallbacks); one transaction = one reservation.
+  const incomingTxnId = String(req.body.transaction_id || '').trim();
+  if (incomingTxnId) {
+    try {
+      const existing = await db.query(
+        'SELECT * FROM reservations WHERE transaction_id = $1 ORDER BY created_at ASC LIMIT 1',
+        [incomingTxnId]
+      );
+      if (existing.rows.length > 0) {
+        return res.json({
+          status: 'success',
+          duplicate: true,
+          message: 'Reservation already exists for this transaction',
+          data: existing.rows[0],
+        });
+      }
+    } catch (dupErr) {
+      console.warn('Reservation duplicate check notice:', dupErr.message);
+    }
+  }
+
   const reqStartRaw = req.body.pickup_datetime || req.body.start_datetime || `${reservation_date || ''} ${reservation_time || ''}`.trim();
   const reqEndRaw = req.body.drop_datetime || req.body.end_datetime || reqStartRaw;
 
@@ -777,9 +801,10 @@ router.post('/', async (req, res) => {
         reservation_time, package_type, vehicle_category, vehicle_model, fare, deposit,
         payment_mode, status, payment_status, pickup_zone, drop_zone,
         transaction_id, cash_voucher_number, pickup_datetime, drop_datetime,
-        coupon_code, discount, total_payable, booking_source, created_at
+        coupon_code, discount, total_payable, booking_source,
+        pickup_address, drop_address, flexi_enabled, created_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, NOW())
       RETURNING *
     `, [
       reservation_id,
@@ -805,7 +830,10 @@ router.post('/', async (req, res) => {
       coupon_code || null,
       parseFloat(discount) || 0,
       totalPayableNum,
-      req.body.booking_source || 'Rider App'
+      req.body.booking_source || 'Rider App',
+      req.body.pickup_address || null,
+      req.body.drop_address || null,
+      Boolean(req.body.flexi_enabled)
     ]);
 
     await delByPattern('reservations:*');
