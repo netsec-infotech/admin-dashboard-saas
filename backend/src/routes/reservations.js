@@ -15,14 +15,14 @@ const { sendWhatsAppReceipt } = require('../utils/whatsapp');
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS discount NUMERIC(10,2) DEFAULT 0.00`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS pickup_datetime VARCHAR(100)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS drop_datetime VARCHAR(100)`);
+    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS pickup_address TEXT`);
+    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS drop_address TEXT`);
+    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS flexi_enabled BOOLEAN DEFAULT false`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS total_payable NUMERIC(10,2)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS transaction_id VARCHAR(150)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS cash_voucher_number VARCHAR(100)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS cash_collected_by VARCHAR(100)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS booking_source VARCHAR(50) DEFAULT 'Rider App'`);
-    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS pickup_address TEXT`);
-    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS drop_address TEXT`);
-    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS flexi_enabled BOOLEAN DEFAULT false`);
   } catch (e) {
     console.warn('Reservations DB column init notice:', e.message);
   }
