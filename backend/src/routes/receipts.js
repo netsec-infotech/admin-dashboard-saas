@@ -483,6 +483,12 @@ router.get('/:id', async (req, res) => {
       <div class="barcode-caption">Authorized Digital Seal · Transaction #${data.invoice_no}</div>
     </div>
 
+    <div style="margin-top: 14px; text-align: center; font-size: 11.5px; color: #64748B; line-height: 1.6;">
+      Your personal data is handled as per our
+      <a href="https://evegah.com/privacy-policy" target="_blank" rel="noopener" style="color: #6D28D9; font-weight: 700;">Privacy Policy</a><br />
+      <span style="font-size: 10.5px;">https://evegah.com/privacy-policy · Toll-free support: 1800 889 8791</span>
+    </div>
+
     <div class="actions-row">
       <button onclick="window.print()" class="btn btn-primary">
         <span>🖨️</span> Print / Save PDF Receipt
