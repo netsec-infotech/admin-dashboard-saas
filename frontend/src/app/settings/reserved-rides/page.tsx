@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ChangeEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import TopBar from '@/components/TopBar';
@@ -200,6 +200,40 @@ export function ReservedRidesPageContent({ activePath = "/settings/reserved-ride
   const [availableBatteries, setAvailableBatteries] = useState<any[]>([]);
   const [allocVehicle, setAllocVehicle] = useState('');
   const [allocBattery, setAllocBattery] = useState('');
+  const [inspectionPhoto, setInspectionPhoto] = useState('');
+  const [inspectionPhotoName, setInspectionPhotoName] = useState('');
+  const [allocating, setAllocating] = useState(false);
+
+  const resetAllocation = () => {
+    setAllocVehicle('');
+    setAllocBattery('');
+    setInspectionPhoto('');
+    setInspectionPhotoName('');
+  };
+
+  const handleInspectionPhoto = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/^image\/(jpe?g|png|webp)$/i.test(file.type)) {
+      alert('Please capture or upload a JPG, PNG or WEBP photo.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Photo is larger than 5MB. Please retake it at a lower resolution.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const result = event.target?.result;
+      if (typeof result === 'string') {
+        setInspectionPhoto(result);
+        setInspectionPhotoName(file.name || 'inspection-photo.jpg');
+      }
+    };
+    reader.onerror = () => alert('Could not read the photo. Please try again.');
+    reader.readAsDataURL(file);
+  };
 
   const fetchReservations = async () => {
     try {
@@ -368,27 +402,39 @@ export function ReservedRidesPageContent({ activePath = "/settings/reserved-ride
       alert('Please select a vehicle to allocate.');
       return;
     }
+    if (!inspectionPhoto) {
+      alert('Please capture the pre-ride vehicle inspection photo before handing over the key.');
+      return;
+    }
+    if (allocating) return;
+    setAllocating(true);
 
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
       const res = await fetch(`${apiUrl}/reservations/${resId}/allocate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vehicle_number: allocVehicle, battery_id: allocBattery })
+        body: JSON.stringify({
+          vehicle_number: allocVehicle,
+          battery_id: allocBattery,
+          inspection_photo: inspectionPhoto,
+        })
       });
 
       if (res.ok) {
         const body = await res.json();
         alert(`✅ ${body.message || 'Vehicle & Battery allocated! Rider moved to Active Riders.'}`);
         setIsDetailsOpen(false);
-        setAllocVehicle('');
-        setAllocBattery('');
+        resetAllocation();
         fetchReservations();
       } else {
-        alert('Failed to allocate vehicle');
+        const body = await res.json().catch(() => null);
+        alert(body?.message || 'Failed to allocate vehicle');
       }
     } catch (err) {
       alert('Error connecting to allocation API');
+    } finally {
+      setAllocating(false);
     }
   };
 
@@ -1078,7 +1124,7 @@ export function ReservedRidesPageContent({ activePath = "/settings/reserved-ride
                 </svg>
                 Reservation Details & Operator Actions
               </span>
-              <button className="rr-modal-close" onClick={() => { setIsDetailsOpen(false); setSelectedRes(null); setAllocVehicle(''); setAllocBattery(''); }}>&times;</button>
+              <button className="rr-modal-close" onClick={() => { setIsDetailsOpen(false); setSelectedRes(null); resetAllocation(); }}>&times;</button>
             </div>
             <div className="rr-modal-body">
               {/* Detailed Summary */}
@@ -1211,29 +1257,58 @@ export function ReservedRidesPageContent({ activePath = "/settings/reserved-ride
 
                     <div className="sim-form-group">
                       <span className="sim-form-lbl">Pre-Ride Vehicle Inspection Capture *</span>
-                      <div style={{ border: '1.5px dashed #A5B4FC', borderRadius: '8px', padding: '10px', background: '#fff', textAlign: 'center', cursor: 'pointer' }}>
-                        <div style={{ fontSize: '12px', color: '#4F46E5', fontWeight: '700', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
-                            <circle cx="12" cy="13" r="4"/>
-                          </svg>
-                          Click to Upload or Capture Pre-Ride Vehicle Inspection Photo
+                      {inspectionPhoto ? (
+                        <div style={{ border: '1.5px solid #A5B4FC', borderRadius: '8px', padding: '10px', background: '#fff', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={inspectionPhoto} alt="Pre-ride inspection" style={{ width: '96px', height: '72px', objectFit: 'cover', borderRadius: '6px', border: '1px solid #E0E7FF' }} />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: '12px', fontWeight: '700', color: '#15803D' }}>Inspection photo captured</div>
+                            <div style={{ fontSize: '10.5px', color: '#64748B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{inspectionPhotoName}</div>
+                          </div>
+                          <label className="rr-btn" style={{ cursor: 'pointer' }}>
+                            Retake
+                            <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={handleInspectionPhoto} style={{ display: 'none' }} />
+                          </label>
+                          <button type="button" className="rr-btn" style={{ color: '#EF4444', borderColor: '#FCA5A5' }} onClick={() => { setInspectionPhoto(''); setInspectionPhotoName(''); }}>
+                            Remove
+                          </button>
                         </div>
-                        <div style={{ fontSize: '10.5px', color: '#64748B', marginTop: '2px' }}>
-                          Supports JPG, PNG (Max 5MB) — Required before handing over key
+                      ) : (
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <label style={{ flex: 1, border: '1.5px dashed #A5B4FC', borderRadius: '8px', padding: '10px', background: '#fff', textAlign: 'center', cursor: 'pointer' }}>
+                            <div style={{ fontSize: '12px', color: '#4F46E5', fontWeight: '700', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                                <circle cx="12" cy="13" r="4"/>
+                              </svg>
+                              Capture Photo
+                            </div>
+                            <div style={{ fontSize: '10.5px', color: '#64748B', marginTop: '2px' }}>
+                              Opens the camera on phones and tablets
+                            </div>
+                            <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={handleInspectionPhoto} style={{ display: 'none' }} />
+                          </label>
+                          <label style={{ flex: 1, border: '1.5px dashed #A5B4FC', borderRadius: '8px', padding: '10px', background: '#fff', textAlign: 'center', cursor: 'pointer' }}>
+                            <div style={{ fontSize: '12px', color: '#4F46E5', fontWeight: '700' }}>Upload from Device</div>
+                            <div style={{ fontSize: '10.5px', color: '#64748B', marginTop: '2px' }}>
+                              JPG, PNG, WEBP (Max 5MB) — Required before handing over key
+                            </div>
+                            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleInspectionPhoto} style={{ display: 'none' }} />
+                          </label>
                         </div>
-                      </div>
+                      )}
                     </div>
 
                     <button
                       className="rr-btn rr-btn-primary"
                       style={{ background: '#10B981', borderColor: '#10B981', alignSelf: 'flex-end', marginTop: '4px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                       onClick={() => handleAllocateVehicle(selectedRes.id)}
+                      disabled={allocating}
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                         <polyline points="20 6 9 17 4 12"/>
                       </svg>
-                      Confirm Allocation & Move to Active Renters
+                      {allocating ? 'Allocating…' : 'Confirm Allocation & Move to Active Renters'}
                     </button>
                   </div>
                 </div>
@@ -1268,7 +1343,7 @@ export function ReservedRidesPageContent({ activePath = "/settings/reserved-ride
               </div>
               <button 
                 className="rr-btn" 
-                onClick={() => { setIsDetailsOpen(false); setSelectedRes(null); setAllocVehicle(''); setAllocBattery(''); }}
+                onClick={() => { setIsDetailsOpen(false); setSelectedRes(null); resetAllocation(); }}
               >
                 Close
               </button>

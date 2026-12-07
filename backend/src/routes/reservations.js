@@ -1,5 +1,32 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const router = express.Router();
+
+const INSPECTION_DIR = path.join(__dirname, '../../uploads/inspections');
+const MAX_INSPECTION_BYTES = 5 * 1024 * 1024;
+
+// Persists a base64 data-URL photo under /uploads/inspections and returns its public path.
+function saveInspectionPhoto(dataUrl, reservationKey) {
+  const match = /^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(String(dataUrl || ''));
+  if (!match) {
+    const err = new Error('Inspection photo must be a JPG, PNG or WEBP image.');
+    err.status = 400;
+    throw err;
+  }
+  const buffer = Buffer.from(match[2].replace(/\s/g, ''), 'base64');
+  if (!buffer.length || buffer.length > MAX_INSPECTION_BYTES) {
+    const err = new Error('Inspection photo must be smaller than 5MB.');
+    err.status = 400;
+    throw err;
+  }
+  const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+  const safeKey = String(reservationKey).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60);
+  const fileName = `inspection-${safeKey}-${Date.now()}.${ext}`;
+  fs.mkdirSync(INSPECTION_DIR, { recursive: true });
+  fs.writeFileSync(path.join(INSPECTION_DIR, fileName), buffer);
+  return `/uploads/inspections/${fileName}`;
+}
 const db = require('../db');
 const { createNotification } = require('./notifications');
 const { getCache, setCache, delByPattern } = require('../redis');
@@ -20,6 +47,7 @@ const { sendWhatsAppReceipt } = require('../utils/whatsapp');
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS cash_voucher_number VARCHAR(100)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS cash_collected_by VARCHAR(100)`);
     await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS booking_source VARCHAR(50) DEFAULT 'Rider App'`);
+    await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS inspection_media_url TEXT`);
   } catch (e) {
     console.warn('Reservations DB column init notice:', e.message);
   }
@@ -972,7 +1000,7 @@ router.post('/:id/cancel', async (req, res) => {
 // ──────────────────────────────────────────────────────────────
 router.post('/:id/allocate', async (req, res) => {
   const { id } = req.params;
-  const { vehicle_number, battery_id } = req.body;
+  const { vehicle_number, battery_id, inspection_photo } = req.body;
 
   if (!vehicle_number) {
     return res.status(400).json({ status: 'error', message: 'Vehicle number is required' });
@@ -988,12 +1016,22 @@ router.post('/:id/allocate', async (req, res) => {
     }
     const reservation = dbRes.rows[0];
 
+    let inspectionUrl = null;
+    if (inspection_photo) {
+      try {
+        inspectionUrl = saveInspectionPhoto(inspection_photo, reservation.reservation_id || reservation.id);
+      } catch (photoErr) {
+        return res.status(photoErr.status || 500).json({ status: 'error', message: photoErr.message });
+      }
+    }
+
     const updateResult = await db.query(`
       UPDATE reservations
-      SET vehicle_number = $1, battery_id = $2, status = 'Active Ride'
+      SET vehicle_number = $1, battery_id = $2, status = 'Active Ride',
+          inspection_media_url = COALESCE($5, inspection_media_url)
       WHERE id = $3 OR reservation_id = $4
       RETURNING *
-    `, [vehicle_number, battery_id || null, id, id]);
+    `, [vehicle_number, battery_id || null, id, id, inspectionUrl]);
 
     const updatedReservation = updateResult.rows[0] || reservation;
 
